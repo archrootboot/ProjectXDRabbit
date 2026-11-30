@@ -131,7 +131,7 @@ def attach_hook(udid: str, app_package: str, retries: int = 3) -> subprocess.Pop
             "-p", pid,
             "-l", HOOK_SCRIPT_PATH,
             "-q",
-            "-t", "0",          # run indefinitely (0 = no timeout)
+            "-t", "3600",       # stay alive for 1 hour per session
         ]
 
         try:
