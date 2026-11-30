@@ -4,3 +4,4 @@ colorama
 Pillow
 imagehash
 flask
+frida==17.16.4
