@@ -1,0 +1,48 @@
+[*] YTRabbit Frida Hook Loading...
+[*] Hook 1 set: isYoutubePlaying() \u2192 always true
+[*] Hook 2 set: isVideoEnded() \u2192 always false
+[*] Hook 3 set: safeStopFloatingWindow \u2192 force END_COMPLETED
+[*] Hook 4 set: YTrabbitApp.c instant check
+[*] Hook 5 set: SharedPreferences token monitor
+[*] Hook 6 set: findYoutubeController monitor
+
+[\u2705] All hooks installed!
+[*] Hooks will intercept playback detection and force point award.
+[*] Watch the log file for HOOK HIT messages.
+
+message: Exception in thread Thread-1 (_run):
+Traceback (most recent call last):
+  File "C:\Users\ARCH\AppData\Local\Programs\Python\Python314\Lib\threading.py", line 1082, in _bootstrap_inner
+    self._context.run(self.run)
+    ~~~~~~~~~~~~~~~~~^^^^^^^^^^
+  File "C:\Users\ARCH\AppData\Local\Programs\Python\Python314\Lib\threading.py", line 1024, in run
+    self._target(*self._args, **self._kwargs)
+    ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "c:\Users\ARCH\Desktop\XDRabbit\.venv\Lib\site-packages\frida_tools\reactor.py", line 70, in _run
+    work()
+    ~~~~^^
+  File "c:\Users\ARCH\Desktop\XDRabbit\.venv\Lib\site-packages\frida_tools\repl.py", line 303, in <lambda>
+    self._reactor.schedule(lambda: self._process_message(message, data))
+                                   ~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^
+  File "c:\Users\ARCH\Desktop\XDRabbit\.venv\Lib\site-packages\frida_tools\repl.py", line 707, in _process_message
+    self._print("message:", message, "data:", data)
+    ~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "c:\Users\ARCH\Desktop\XDRabbit\.venv\Lib\site-packages\frida_tools\application.py", line 838, in _print
+    print(*encoded_args, **kwargs)
+    ~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "c:\Users\ARCH\Desktop\XDRabbit\.venv\Lib\site-packages\colorama\ansitowin32.py", line 47, in write
+    self.__convertor.write(text)
+    ~~~~~~~~~~~~~~~~~~~~~~^^^^^^
+  File "c:\Users\ARCH\Desktop\XDRabbit\.venv\Lib\site-packages\colorama\ansitowin32.py", line 177, in write
+    self.write_and_convert(text)
+    ~~~~~~~~~~~~~~~~~~~~~~^^^^^^
+  File "c:\Users\ARCH\Desktop\XDRabbit\.venv\Lib\site-packages\colorama\ansitowin32.py", line 205, in write_and_convert
+    self.write_plain_text(text, cursor, len(text))
+    ~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "c:\Users\ARCH\Desktop\XDRabbit\.venv\Lib\site-packages\colorama\ansitowin32.py", line 210, in write_plain_text
+    self.wrapped.write(text[start:end])
+    ~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^
+  File "C:\Users\ARCH\AppData\Local\Programs\Python\Python314\Lib\encodings\cp1252.py", line 19, in encode
+    return codecs.charmap_encode(input,self.errors,encoding_table)[0]
+           ~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+UnicodeEncodeError: 'charmap' codec can't encode character '\U0001f50d' in position 30: character maps to <undefined>

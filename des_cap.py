@@ -140,6 +140,7 @@ def run_emulator(udid, system_port, stop_event, drivers, pause_events, paused_ac
     finally:
         # ── Detach Frida hook before closing driver ──────────────────────
         frida_manager.detach(_frida_sessions.pop(udid, None))
+        frida_manager.detach_device(udid)
         # ─────────────────────────────────────────────────────────────────
         if driver is not None:
             try:
