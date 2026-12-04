@@ -53,12 +53,17 @@ def _get_device_lock(udid: str) -> threading.Lock:
 
 
 def _get_frida_executable() -> str | None:
-    """Resolve frida CLI executable from the active Python venv or PATH."""
-    scripts_dir = os.path.dirname(sys.executable)
-    for name in ("frida.exe", "frida"):
-        candidate = os.path.join(scripts_dir, name)
-        if os.path.isfile(candidate):
-            return candidate
+    """Resolve frida CLI executable from the active Python env, project .venv, or PATH."""
+    search_dirs = [
+        os.path.dirname(sys.executable),
+        os.path.join(_BASE_DIR, ".venv", "Scripts"),
+        os.path.join(_BASE_DIR, "venv", "Scripts"),
+    ]
+    for d in search_dirs:
+        for name in ("frida.exe", "frida"):
+            candidate = os.path.join(d, name)
+            if os.path.isfile(candidate):
+                return candidate
     return shutil.which("frida")
 
 
