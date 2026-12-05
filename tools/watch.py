@@ -6,6 +6,7 @@ from selenium.webdriver.support import expected_conditions as EC
 import logger
 import tools.yt_links_get as yt_links_get
 import tools.appium_manager as appium_manager
+import tools.frida_manager as frida_manager
 
 
 def watch_video(driver, udid, stop_event, pause_event=None, paused_ack=None, play_lock=None):
@@ -137,6 +138,7 @@ def watch_video(driver, udid, stop_event, pause_event=None, paused_ack=None, pla
                 ))
                 element.click()
                 logger.log(f"[{udid}] ✓ App restarted successfully (attempt {attempt + 1}).")
+                frida_manager.reattach_if_enabled(udid, pkg)
                 return True
             except Exception as e:
                 logger.log(f"[{udid}] ⚠ Element click after restart attempt {attempt + 1}/5 failed: {e}")

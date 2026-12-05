@@ -8,6 +8,7 @@ import time
 import tools.grabber as grabber
 import tools.watch as watch
 import tools.appium_manager as appium_manager
+import tools.frida_manager as frida_manager
 import logger
 import os
 from dotenv import load_dotenv
@@ -15,6 +16,9 @@ from dotenv import load_dotenv
 # Shared across all emulator threads — ensures only one emulator at a time
 # goes through the find-video → click-play window.
 play_lock = None
+
+# ── Frida sessions: udid → frida.core.Session ────────────────────────────────
+_frida_sessions: dict = {}
 
 
 def build_options(udid, system_port):
@@ -93,6 +97,15 @@ def run_emulator(udid, system_port, stop_event, drivers, pause_events, paused_ac
         # ── wait for app to load before clicking ──
         time.sleep(5)
 
+        # ── Frida: push server + attach hook ─────────────────────────────
+        if os.getenv("FRIDA_ENABLED", "false").lower() == "true":
+            frida_manager.push_and_start(udid)
+            time.sleep(2)   # let frida-server bind before attaching
+            session = frida_manager.attach_hook(udid, os.getenv("APP_PACKAGE"))
+            if session:
+                _frida_sessions[udid] = session
+        # ─────────────────────────────────────────────────────────────────
+
         # ── scale timeout based on number of active emulators ──
         click_timeout = get_click_timeout(len(drivers))
         logger.log(f"[{udid}] → Using click timeout: {click_timeout}s (emulators: {len(drivers)})")
@@ -125,6 +138,10 @@ def run_emulator(udid, system_port, stop_event, drivers, pause_events, paused_ac
     except Exception as e:
         logger.log(f"✗ Error with {udid}: {e}")
     finally:
+        # ── Detach Frida hook before closing driver ──────────────────────
+        frida_manager.detach(_frida_sessions.pop(udid, None))
+        frida_manager.detach_device(udid)
+        # ─────────────────────────────────────────────────────────────────
         if driver is not None:
             try:
                 driver.quit()
