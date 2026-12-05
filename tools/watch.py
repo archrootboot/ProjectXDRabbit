@@ -1,3 +1,4 @@
+import math
 import os
 import time
 from appium.webdriver.common.appiumby import AppiumBy
@@ -32,6 +33,41 @@ def watch_video(driver, udid, stop_event, pause_event=None, paused_ack=None, pla
 
     # ── thread-lock state (acquired before play, released at video start) ──
     lock_held = False
+
+    def get_delay_env(name, default=3.0):
+        """Parse a non-negative float delay (seconds) from .env."""
+        raw = os.getenv(name, "").strip()
+        if not raw:
+            return default
+        try:
+            val = float(raw)
+        except ValueError:
+            logger.log(f"[{udid}] ⚠ Invalid {name}='{raw}'. Using default {default:g}s.")
+            return default
+        if not math.isfinite(val) or val < 0:
+            logger.log(f"[{udid}] ⚠ Invalid {name}='{raw}'. Using default {default:g}s.")
+            return default
+        return val
+
+    def wait_step_delay(seconds, label):
+        """Sleep for `seconds` (supports floats), exiting early if stop_event is set."""
+        if seconds <= 0:
+            return not stop_event.is_set()
+        logger.log(f"[{udid}] ⏳ Waiting {seconds:g}s ({label})...")
+        return not stop_event.wait(seconds)
+
+    def release_play_lock(reason="video is playing"):
+        """Release play_lock safely if currently held by this emulator."""
+        nonlocal lock_held
+        if play_lock is not None and lock_held:
+            play_lock.release()
+            lock_held = False
+            logger.log(f"[{udid}] 🔓 Play lock released — {reason}.")
+
+    tap_back_delay            = get_delay_env("TAP_BACK_DELAY", 3.0)
+    before_thumb_check_delay  = get_delay_env("BEFORE_THUMBNAIL_CHECK_DELAY", 3.0)
+    before_play_click_delay   = get_delay_env("BEFORE_PLAY_CLICK_DELAY", 3.0)
+    play_lock_release_delay   = get_delay_env("PLAY_LOCK_RELEASE_DELAY", 3.0)
 
 
     # ── Point Check ───────────────────────────────────────────────────
@@ -186,15 +222,19 @@ def watch_video(driver, udid, stop_event, pause_event=None, paused_ack=None, pla
     # ── Wait For Video ────────────────────────────────────────────────
 
     def wait_for_video(duration):
-        nonlocal lock_held
         total_wait = duration + buffer_time
         elapsed    = 0
 
-        # ── release play lock now that the video is about to start ──────
+        if stop_event.is_set():
+            release_play_lock("stopped")
+            return "stopped"
+
+        # ── wait briefly after clicking play, then release play lock ────
         if play_lock is not None and lock_held:
-            play_lock.release()
-            lock_held = False
-            logger.log(f"[{udid}] 🔓 Play lock released — video is playing.")
+            if not wait_step_delay(play_lock_release_delay, "before releasing play lock"):
+                release_play_lock("stopped")
+                return "stopped"
+            release_play_lock("video is playing")
 
         logger.log(f"[{udid}] ▶ Video started. Waiting {total_wait}s ({duration}s + {buffer_time}s buffer)...")
 
@@ -280,13 +320,26 @@ def watch_video(driver, udid, stop_event, pause_event=None, paused_ack=None, pla
                     lock_held = True
                     logger.log(f"[{udid}] 🔒 Play lock acquired.")
 
+                if not wait_step_delay(before_thumb_check_delay, "before thumbnail check"):
+                    release_play_lock("stopped")
+                    break
+
+                def click_play():
+                    if not wait_step_delay(before_play_click_delay, "before play click"):
+                        return
+                    image_element.click()
+
                 # ── check thumbnail and click (or skip) ──────────────
                 yt_result = yt_links_get.check_and_play(
                     driver      = driver,
                     udid        = udid,
                     skip_hashes = skip_hashes,
-                    click_fn    = lambda: image_element.click()
+                    click_fn    = click_play
                 )
+
+                if stop_event.is_set():
+                    release_play_lock("stopped")
+                    break
 
                 if yt_result == "skip":
                     # thumbnail matched skip list — use app's skip button
@@ -307,6 +360,8 @@ def watch_video(driver, udid, stop_event, pause_event=None, paused_ack=None, pla
                 if result == "done":
                     driver.tap([(13, 943)], 100)
                     logger.log(f"[{udid}] ✓ Tapped back.")
+                    if not wait_step_delay(tap_back_delay, "after tap back"):
+                        break
                     point_check(old_point_value)
                     consecutive_errors = 0
                     # ── safe idle point: video done, points recorded ──
@@ -341,10 +396,7 @@ def watch_video(driver, udid, stop_event, pause_event=None, paused_ack=None, pla
 
         except Exception as e:
             # ── safety: release lock if it was held when exception occurred ──
-            if play_lock is not None and lock_held:
-                play_lock.release()
-                lock_held = False
-                logger.log(f"[{udid}] 🔓 Play lock released (exception path).")
+            release_play_lock("exception path")
             consecutive_errors += 1
             logger.log(f"[{udid}] Error ({consecutive_errors}/{max_errors}): {e}, retrying in 5s...")
 
@@ -371,4 +423,5 @@ def watch_video(driver, udid, stop_event, pause_event=None, paused_ack=None, pla
                     break
             continue
 
+    release_play_lock("exit cleanup")
     logger.log(f"[{udid}] Stop signal received. Exiting cleanly.")
