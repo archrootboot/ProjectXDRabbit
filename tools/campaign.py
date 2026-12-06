@@ -5,11 +5,13 @@ from selenium.webdriver.support.ui import WebDriverWait
 from selenium.webdriver.support import expected_conditions as EC
 import time
 import threading
+from datetime import datetime
 
-# ── File-level lock — prevents concurrent read-modify-write on campaign_link.txt ──
+# ── File-level lock — prevents concurrent read-modify-write on campaign files ──
 _campaign_file_lock = threading.Lock()
 import tools.grabber as grabber
 import tools.campaign_status as campaign_status
+import tools.ldplayer_reboot as ldplayer_reboot
 import logger
 import os
 from dotenv import load_dotenv
@@ -55,6 +57,45 @@ def read_campaign_links():
 
     logger.log(f"✓ Found {len(pending)} pending link(s) in {CAMPAIGN_FILE}")
     return pending
+
+
+# ── Campaign Report Helpers ──────────────────────────────────────────
+
+def _create_report_path():
+    """Create a unique timestamped report filename for the current run."""
+    ts = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
+    return f"campaign_report_{ts}.txt"
+
+
+def _get_ldplayer_name_map():
+    """Best-effort mapping of ADB udid -> LDPlayer title via ldconsole."""
+    try:
+        ldconsole = ldplayer_reboot._get_ldconsole_path()
+        adb_map = ldplayer_reboot._build_adb_to_ld_map(ldconsole)
+        return {udid: info["name"] for udid, info in adb_map.items() if info.get("name")}
+    except Exception as e:
+        logger.log(f"⚠ Could not load LDPlayer titles for report: {e}")
+        return {}
+
+
+def _format_emulator_label(udid, ld_name_map=None):
+    """Format emulator identifier with both ADB ID and LDPlayer title if available."""
+    ld_name = (ld_name_map or {}).get(udid)
+    if ld_name:
+        return f"{udid} ({ld_name})"
+    return udid
+
+
+def append_campaign_report(report_path, emulator_label, link):
+    """Append a successfully added campaign slot entry to the report file."""
+    if not report_path:
+        return
+    with _campaign_file_lock:
+        try:
+            with open(report_path, "a", encoding="utf-8") as f:
+                f.write(f'"{emulator_label}" "{link}"\n')
+        except Exception as e:
+            logger.log(f"⚠ Could not write to campaign report '{report_path}': {e}")
 
 
 # ── Mark Link Done ────────────────────────────────────────────────────
@@ -350,7 +391,7 @@ def max_watchtime_option(driver, udid, value: str):
 
 # ── Add Campaign For One Emulator (standalone — own driver) ───────────
 
-def add_campaign_for_emulator(udid, system_port, pending_links, webdriver_url, view_quantity, watch_seconds, random_behavior, min_startime, max_startime, min_watchtime, max_watchtime):
+def add_campaign_for_emulator(udid, system_port, pending_links, webdriver_url, view_quantity, watch_seconds, random_behavior, min_startime, max_startime, min_watchtime, max_watchtime, report_path=None, emulator_label=None):
     """
     pending_links: list of (link_url, line_index) tuples.
     Each link is marked 'done' in campaign_link.txt immediately after it is
@@ -366,7 +407,9 @@ def add_campaign_for_emulator(udid, system_port, pending_links, webdriver_url, v
         _do_add_campaign_on_driver(
             driver, udid, pending_links,
             view_quantity, watch_seconds, random_behavior,
-            min_startime, max_startime, min_watchtime, max_watchtime
+            min_startime, max_startime, min_watchtime, max_watchtime,
+            report_path=report_path,
+            emulator_label=emulator_label,
         )
 
     except Exception as e:
@@ -384,7 +427,8 @@ def add_campaign_for_emulator(udid, system_port, pending_links, webdriver_url, v
 
 def _do_add_campaign_on_driver(driver, udid, pending_links, view_quantity, watch_seconds,
                                random_behavior, min_startime, max_startime, min_watchtime,
-                               max_watchtime, already_on_campaign_screen=False):
+                               max_watchtime, already_on_campaign_screen=False,
+                               report_path=None, emulator_label=None):
     """
     Perform the actual campaign UI steps on an already-open driver.
     Used by both the standalone flow (add_campaign_for_emulator) and the
@@ -469,6 +513,7 @@ def _do_add_campaign_on_driver(driver, udid, pending_links, view_quantity, watch
 
         # ── mark this link as done in campaign_link.txt ──
         mark_link_done(line_index)
+        append_campaign_report(report_path, emulator_label or udid, link)
         logger.log(f"[{udid}] ✓ Link {i + 1} added and marked done")
 
         if i < len(pending_links) - 1:
@@ -497,7 +542,8 @@ def _do_add_campaign_on_driver(driver, udid, pending_links, view_quantity, watch
 def add_campaign_on_running_emulator(udid, driver, pause_event, paused_ack,
                                      pending_links, view_quantity, watch_seconds,
                                      random_behavior, min_startime, max_startime,
-                                     min_watchtime, max_watchtime):
+                                     min_watchtime, max_watchtime,
+                                     report_path=None, emulator_label=None):
     """
     Called from the campaign-during-script thread for ONE emulator.
 
@@ -511,26 +557,27 @@ def add_campaign_on_running_emulator(udid, driver, pause_event, paused_ack,
       4. Add links, then navigate back and re-enter watch screen.
       5. Clear pause_event → pause_gate() unblocks, watch_video resumes.
     """
-    logger.log(f"[{udid}] ⏸ Signalling pause — waiting for current video to finish...")
-    if paused_ack:
-        paused_ack.clear()  # ensure clean state before we start
-    pause_event.set()
-
-    # ── Wait for confirmed idle signal from pause_gate ────────────────
-    max_wait = int(os.getenv("CAMPAIGN_PAUSE_TIMEOUT", "300"))
-    logger.log(f"[{udid}] ⏳ Waiting for watch loop to confirm idle (max {max_wait}s)...")
-
-    if paused_ack:
-        confirmed = paused_ack.wait(timeout=max_wait)
-        if confirmed:
-            logger.log(f"[{udid}] ✓ Watch loop confirmed idle. Driver is free.")
-        else:
-            logger.log(f"[{udid}] ⚠ Idle confirmation timed out after {max_wait}s. Proceeding anyway.")
-    else:
-        logger.log(f"[{udid}] ⚠ No paused_ack event — waiting 5s as fallback...")
-        time.sleep(5)
-
     try:
+        logger.log(f"[{udid}] ⏸ Signalling pause — waiting for current video to finish...")
+        if paused_ack:
+            paused_ack.clear()  # ensure clean state before we start
+        pause_event.wait_for_video_end = True
+        pause_event.set()
+
+        # ── Wait for confirmed idle signal from pause_gate ────────────────
+        max_wait = int(os.getenv("CAMPAIGN_PAUSE_TIMEOUT", "300"))
+        logger.log(f"[{udid}] ⏳ Waiting for watch loop to confirm idle (max {max_wait}s)...")
+
+        if paused_ack:
+            confirmed = paused_ack.wait(timeout=max_wait)
+            if confirmed:
+                logger.log(f"[{udid}] ✓ Watch loop confirmed idle. Driver is free.")
+            else:
+                logger.log(f"[{udid}] ⚠ Idle confirmation timed out after {max_wait}s. Proceeding anyway.")
+        else:
+            logger.log(f"[{udid}] ⚠ No paused_ack event — waiting 5s as fallback...")
+            time.sleep(5)
+
         pkg  = os.getenv("APP_PACKAGE")
         wait = WebDriverWait(driver, 30)
 
@@ -583,7 +630,9 @@ def add_campaign_on_running_emulator(udid, driver, pause_event, paused_ack,
             driver, udid, links_to_add,
             view_quantity, watch_seconds, random_behavior,
             min_startime, max_startime, min_watchtime, max_watchtime,
-            already_on_campaign_screen=True
+            already_on_campaign_screen=True,
+            report_path=report_path,
+            emulator_label=emulator_label,
         )
         logger.log(f"[{udid}] ✓ Campaign setup complete.")
 
@@ -598,6 +647,7 @@ def add_campaign_on_running_emulator(udid, driver, pause_event, paused_ack,
         except Exception:
             pass
     finally:
+        pause_event.wait_for_video_end = False
         pause_event.clear()
         logger.log(f"[{udid}] ▶ Pause cleared — main job resuming on {udid}.")
 
@@ -654,6 +704,10 @@ def run_add_campaign_during_script(
     logger.log(f"→ {len(pending)} pending link(s) will be offered to each emulator. "
                f"Actual available slots checked live on each emulator after it pauses.")
 
+    report_path = _create_report_path()
+    ld_name_map = _get_ldplayer_name_map()
+    logger.log(f"→ Campaign report file: {report_path}")
+
     # ── process each emulator one by one ──
     # Every emulator receives the full pending list — the live slot check
     # inside add_campaign_on_running_emulator trims it to what actually fits.
@@ -661,15 +715,21 @@ def run_add_campaign_during_script(
         driver      = current_drivers.get(udid)
         pause_event = current_pause_events.get(udid)
         paused_ack  = current_paused_ack_events.get(udid)
+        emulator_label = _format_emulator_label(udid, ld_name_map)
 
-        logger.log(f"→ [{i + 1}/{len(valid_udids)}] Processing {udid} "
+        logger.log(f"→ [{i + 1}/{len(valid_udids)}] Processing {emulator_label} "
                    f"| others keep running...")
 
-        add_campaign_on_running_emulator(
-            udid, driver, pause_event, paused_ack, pending,
-            view_quantity, watch_seconds, random_behavior,
-            min_startime, max_startime, min_watchtime, max_watchtime
-        )
+        try:
+            add_campaign_on_running_emulator(
+                udid, driver, pause_event, paused_ack, pending,
+                view_quantity, watch_seconds, random_behavior,
+                min_startime, max_startime, min_watchtime, max_watchtime,
+                report_path=report_path,
+                emulator_label=emulator_label,
+            )
+        except Exception as e:
+            logger.log(f"[{udid}] ✗ Unexpected error during campaign setup — continuing to next emulator: {e}")
 
         # Re-read pending after each emulator so newly marked-done links
         # are excluded for the next emulator.
@@ -681,8 +741,8 @@ def run_add_campaign_during_script(
         logger.log(f"✓ [{i + 1}/{len(valid_udids)}] Done with {udid}. "
                    f"{len(pending)} pending link(s) remaining.")
 
-    logger.log("✓ Campaign-during-script completed for all emulators.")
-    return True, "✓ Campaign-during-script completed for all emulators."
+    logger.log(f"✓ Campaign-during-script completed for all emulators. Report: {report_path}")
+    return True, f"✓ Campaign-during-script completed for all emulators. Report: {report_path}"
 
 
 # ── Main Campaign Runner (original standalone flow) ───────────────────
@@ -771,16 +831,26 @@ def run_add_campaign(view_quantity, watch_seconds, random_behavior, min_startime
         logger.log("✗ No links to distribute.")
         return False, "✗ No links to distribute."
 
+    report_path = _create_report_path()
+    ld_name_map = _get_ldplayer_name_map()
+    logger.log(f"→ Campaign report file: {report_path}")
+
     # ── run emulators one by one (sequential) ──
     for i, (udid, assigned_links) in enumerate(distribution.items()):
         sys_port = emulator_map[udid]
-        logger.log(f"→ [{i + 1}/{len(distribution)}] Running campaign for {udid}...")
-        add_campaign_for_emulator(
-            udid, sys_port, assigned_links, webdriver_url,
-            view_quantity, watch_seconds, random_behavior,
-            min_startime, max_startime, min_watchtime, max_watchtime
-        )
+        emulator_label = _format_emulator_label(udid, ld_name_map)
+        logger.log(f"→ [{i + 1}/{len(distribution)}] Running campaign for {emulator_label}...")
+        try:
+            add_campaign_for_emulator(
+                udid, sys_port, assigned_links, webdriver_url,
+                view_quantity, watch_seconds, random_behavior,
+                min_startime, max_startime, min_watchtime, max_watchtime,
+                report_path=report_path,
+                emulator_label=emulator_label,
+            )
+        except Exception as e:
+            logger.log(f"[{udid}] ✗ Unexpected error during campaign setup — continuing to next emulator: {e}")
         logger.log(f"✓ [{i + 1}/{len(distribution)}] Done with {udid}.")
 
-    logger.log("✓ Add Campaign completed for all emulators.")
-    return True, "✓ Add Campaign completed for all emulators."
+    logger.log(f"✓ Add Campaign completed for all emulators. Report: {report_path}")
+    return True, f"✓ Add Campaign completed for all emulators. Report: {report_path}"

@@ -240,8 +240,8 @@ def watch_video(driver, udid, stop_event, pause_event=None, paused_ack=None, pla
         logger.log(f"[{udid}] ▶ Video started. Waiting {total_wait}s ({duration}s + {buffer_time}s buffer)...")
 
         while not stop_event.is_set() and elapsed < total_wait:
-            # ── honour a pause request mid-video ──────────────────────
-            if pause_event and pause_event.is_set():
+            # ── honour a manual pause request mid-video (skip if campaign pause wants video end) ──
+            if pause_event and pause_event.is_set() and not getattr(pause_event, "wait_for_video_end", False):
                 logger.log(f"[{udid}] ⏸ Pause requested via menu.")
                 if paused_ack:
                     paused_ack.set()  # tell campaign/menu side: driver is idle
@@ -291,6 +291,7 @@ def watch_video(driver, udid, stop_event, pause_event=None, paused_ack=None, pla
         between videos — never while a video is counting down.
         Sets paused_ack so the campaign thread knows the driver is free."""
         if pause_event and pause_event.is_set():
+            release_play_lock("paused")
             logger.log(f"[{udid}] ⏸ Paused for campaign setup — waiting for it to finish...")
             if paused_ack:
                 paused_ack.set()    # tell campaign side: driver is idle now
