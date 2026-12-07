@@ -23,6 +23,7 @@ import des_cap
 import tools.grabber as grabber
 import tools.campaign as campaign
 import tools.campaign_status as campaign_status
+import tools.live_status as live_status
 
 # ── App ───────────────────────────────────────────────────────────────
 BASE_DIR = Path(__file__).parent
@@ -101,9 +102,13 @@ def stream():
 
 @app.route("/api/status")
 def api_status():
+    with state_lock:
+        t = dict(state["threads"])
+        pe = dict(state["pause_events"])
     return jsonify({
         "appium":    appium_running(),
         "emulators": emulator_status(),
+        "details":   live_status.get_live_snapshot(t, pe),
     })
 
 

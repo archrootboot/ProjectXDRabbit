@@ -8,6 +8,7 @@ import logger
 import tools.yt_links_get as yt_links_get
 import tools.appium_manager as appium_manager
 import tools.frida_manager as frida_manager
+import tools.live_status as live_status
 
 
 def watch_video(driver, udid, stop_event, pause_event=None, paused_ack=None, play_lock=None):
@@ -82,6 +83,7 @@ def watch_video(driver, udid, stop_event, pause_event=None, paused_ack=None, pla
             point_value = point_element.text
 
             if point_value != old_point_value:
+                live_status.update_status(udid, "idle", "points updated", points=point_value)
                 logger.green(f"[{udid}] Points updated: {point_value}")
                 return point_value
 
@@ -120,6 +122,7 @@ def watch_video(driver, udid, stop_event, pause_event=None, paused_ack=None, pla
 
     def restart_app():
         pkg = os.getenv("APP_PACKAGE")
+        live_status.update_status(udid, "restarting", "restarting app")
         logger.log(f"[{udid}] ⚠ Bug detected! Restarting app...")
 
         # ── if Appium itself is down, revive it before attempting any commands ──
@@ -237,11 +240,13 @@ def watch_video(driver, udid, stop_event, pause_event=None, paused_ack=None, pla
                 return "stopped"
             release_play_lock("video is playing")
 
+        live_status.update_status(udid, "watching", f"0s/{total_wait}s")
         logger.log(f"[{udid}] ▶ Video started. Waiting {total_wait}s ({duration}s + {buffer_time}s buffer)...")
 
         while not stop_event.is_set() and elapsed < total_wait:
             time.sleep(check_interval)
             elapsed += check_interval
+            live_status.update_status(udid, "watching", f"{elapsed}s/{total_wait}s")
             logger.log(f"[{udid}] ⏱ Waiting... ({elapsed}s/{total_wait}s)")
 
             try:
@@ -278,6 +283,7 @@ def watch_video(driver, udid, stop_event, pause_event=None, paused_ack=None, pla
         between videos — never while a video is counting down.
         Sets paused_ack so the campaign thread knows the driver is free."""
         if pause_event and pause_event.is_set():
+            live_status.update_status(udid, "paused", "campaign / menu pause")
             logger.log(f"[{udid}] ⏸ Paused for campaign setup — waiting for it to finish...")
             if paused_ack:
                 paused_ack.set()    # tell campaign side: driver is idle now
@@ -286,6 +292,7 @@ def watch_video(driver, udid, stop_event, pause_event=None, paused_ack=None, pla
             if paused_ack:
                 paused_ack.clear()  # reset for next use
             if not stop_event.is_set():
+                live_status.update_status(udid, "idle", "resumed")
                 logger.log(f"[{udid}] ▶ Resumed main script after campaign setup.")
 
 
@@ -343,6 +350,7 @@ def watch_video(driver, udid, stop_event, pause_event=None, paused_ack=None, pla
 
                 if yt_result == "skip":
                     # thumbnail matched skip list — use app's skip button
+                    live_status.update_status(udid, "skipping", "matched skip thumbnail")
                     logger.log(f"[{udid}] ⏭ Video skipped. Loading next...")
                     skip_button = wait.until(EC.element_to_be_clickable(
                         (AppiumBy.ID, "com.view.ytrabbit:id/textView_chage")
@@ -376,6 +384,7 @@ def watch_video(driver, udid, stop_event, pause_event=None, paused_ack=None, pla
 
             else:
                 consecutive_skips += 1
+                live_status.update_status(udid, "skipping", f"invalid duration '{time_value}' ({consecutive_skips}/{max_skips})")
                 logger.log(f"[{udid}] Skipping ({consecutive_skips}/{max_skips}). Value: '{time_value}'")
 
                 if consecutive_skips >= max_skips:
@@ -398,6 +407,7 @@ def watch_video(driver, udid, stop_event, pause_event=None, paused_ack=None, pla
             # ── safety: release lock if it was held when exception occurred ──
             release_play_lock("exception path")
             consecutive_errors += 1
+            live_status.update_status(udid, "error", f"retry {consecutive_errors}/{max_errors}: {str(e)[:45]}")
             logger.log(f"[{udid}] Error ({consecutive_errors}/{max_errors}): {e}, retrying in 5s...")
 
             # ── if Appium is down, revive it immediately before the retry delay ──
