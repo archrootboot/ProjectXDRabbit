@@ -9,6 +9,7 @@ import tools.grabber as grabber
 import tools.watch as watch
 import tools.appium_manager as appium_manager
 import tools.frida_manager as frida_manager
+import tools.live_status as live_status
 import logger
 import os
 from dotenv import load_dotenv
@@ -46,6 +47,7 @@ def get_click_timeout(num_emulators):
 def run_emulator(udid, system_port, stop_event, drivers, pause_events, paused_ack_events, play_lock=None):
     driver = None
     try:
+        live_status.update_status(udid, "connecting", f"systemPort {system_port}")
         # ── connect to Appium, auto-restart if it is not running ──────────
         try:
             driver = webdriver.Remote(webdriver_url, options=build_options(udid, system_port))
@@ -79,6 +81,7 @@ def run_emulator(udid, system_port, stop_event, drivers, pause_events, paused_ac
             else:
                 raise
         drivers[udid] = driver
+        live_status.update_status(udid, "opening app", "connected")
         logger.log(f"✓ {udid} connected (systemPort: {system_port})")
 
         # ── open app with retry ──
@@ -136,8 +139,10 @@ def run_emulator(udid, system_port, stop_event, drivers, pause_events, paused_ac
         )
 
     except Exception as e:
+        live_status.update_status(udid, "error", str(e)[:60])
         logger.log(f"✗ Error with {udid}: {e}")
     finally:
+        live_status.update_status(udid, "stopped", "disconnected")
         # ── Detach Frida hook before closing driver ──────────────────────
         frida_manager.detach(_frida_sessions.pop(udid, None))
         frida_manager.detach_device(udid)

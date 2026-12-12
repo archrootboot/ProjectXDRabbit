@@ -1,12 +1,15 @@
 import os
 import subprocess
 import threading
+import time
+from dotenv import load_dotenv
 import des_cap
 import tools.campaign as campaign
 import tools.campaign_status as campaign_status
 import tools.extract_thumbs as extract_thumbs
 import tools.emulator_watcher as emulator_watcher
 import tools.ldplayer_reboot as ldplayer_reboot
+import tools.live_status as live_status
 import logger
 
 current_threads = {}
@@ -80,16 +83,77 @@ def option_two():
     current_threads, current_stop_events, current_drivers, current_pause_events, current_paused_ack_events = des_cap.main_pro()
 
 
+def _render_live_status(rows, interval):
+    os.system("cls" if os.name == "nt" else "clear")
+    now_str = time.strftime("%H:%M:%S")
+    divider = "=" * 78
+    print(divider)
+    print(f"  Live Emulator Status  |  Updated: {now_str}  |  Refresh: {interval}s")
+    print("  Press Enter or 'q' (or Ctrl+C) to return to menu")
+    print(divider)
+
+    running_cnt = paused_cnt = stopped_cnt = adb_online_cnt = 0
+    for r in rows:
+        t_state = r["thread_state"]
+        a_state = r["adb_state"]
+        if t_state == "running":
+            running_cnt += 1
+        elif t_state == "paused":
+            paused_cnt += 1
+        else:
+            stopped_cnt += 1
+        if a_state == "online":
+            adb_online_cnt += 1
+
+        if t_state == "stopped":
+            icon = "✗"
+        elif t_state == "paused":
+            icon = "⏸"
+        elif r["stalled"] or a_state != "online":
+            icon = "⚠"
+        else:
+            icon = "✓"
+
+        act = r["activity"]
+        if r["detail"]:
+            act = f"{act} ({r['detail']})"
+        pts = f" | pts: {r['points']}" if r["points"] is not None else ""
+        age = f" | {r['age_seconds']}s ago" if r["age_seconds"] is not None else ""
+        stall = " ⚠ STALLED" if r["stalled"] else ""
+        print(f"  {icon} {r['udid']:<16} | {t_state:<7} | adb: {a_state:<12} | {act}{pts}{age}{stall}")
+
+    print("-" * 78)
+    print(f"  Total: {len(rows)}  |  Running: {running_cnt}  |  Paused: {paused_cnt}  |  Stopped: {stopped_cnt}  |  ADB Online: {adb_online_cnt}")
+    print(divider)
+
+
 def option_three():
     if not current_threads:
         print("✗ No script is running.")
         return
 
-    status = des_cap.get_status(current_threads)
-    print("\nEmulator Status:")
-    for udid, state in status.items():
-        icon = "✓" if state == "running" else "✗"
-        print(f"  {icon} {udid} → {state}")
+    load_dotenv(override=True)
+    interval = live_status.get_status_interval(default=10)
+
+    try:
+        import msvcrt
+    except ImportError:
+        msvcrt = None
+
+    try:
+        while True:
+            rows = live_status.get_live_snapshot(current_threads, current_pause_events)
+            _render_live_status(rows, interval)
+
+            deadline = time.time() + interval
+            while time.time() < deadline:
+                if msvcrt and msvcrt.kbhit():
+                    ch = msvcrt.getwch()
+                    if ch in ("\r", "\n", "q", "Q", "\x1b"):
+                        return
+                time.sleep(0.2)
+    except KeyboardInterrupt:
+        return
 
 
 def option_four():
